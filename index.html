@@ -1099,6 +1099,34 @@
             badge.className = 'text-[9px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-200 border border-emerald-400/30 hidden sm:inline-flex items-center gap-1';
             badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-300"></span> Supabase Live`;
           }
+          // Sinkronisasi daftar QR Code dari site_qr_codes
+          try {
+            const { data: qrData, error: qErr } = await supabaseClient
+              .from('site_qr_codes')
+              .select('qr_token, area_group, is_active, sites(code), forms(form_code, title, form_type)')
+              .eq('is_active', true);
+            if (!qErr && qrData && qrData.length > 0) {
+              QR_CODES.length = 0;
+              qrData.forEach(q => {
+                if (q.sites && q.forms) {
+                  QR_CODES.push({
+                    code: q.qr_token,
+                    siteId: q.sites.code,
+                    formCode: q.forms.form_code,
+                    formTitle: q.forms.title,
+                    type: q.forms.form_type === 'checklist' ? 'qhse' : 'opt',
+                    areaGroup: q.area_group || 'ALL AREA'
+                  });
+                }
+              });
+              renderQrOptions();
+            }
+          } catch (e) {}
+
+          // Sinkronisasi riwayat submissions & submission_details dari Supabase
+          await syncSubmissionsFromSupabase();
+          renderReminders();
+          renderUserDashboard();
           renderAdminAll();
         } else {
           throw sErr || fErr;
@@ -1110,6 +1138,82 @@
           badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-amber-300"></span> Mode Demo Lokal`;
         }
       }
+    }
+
+    async function syncSubmissionsFromSupabase() {
+      if (!supabaseClient) return;
+      try {
+        const { data: subData, error: subErr } = await supabaseClient
+          .from('submissions')
+          .select('id, log_date, shift, status, submitted_at, sites(code, name), forms(form_code, title, form_type), profiles!submissions_user_id_fkey(full_name), submission_details(value_text, value_number, extra_data, remarks)')
+          .order('submitted_at', { ascending: false })
+          .limit(200);
+
+        if (subErr || !subData) return;
+        if (subData.length === 0) return;
+
+        appState.submissions = subData.map(row => {
+          const formType = row.forms ? row.forms.form_type : 'checklist';
+          const siteCode = row.sites ? row.sites.code : '-';
+          const formCode = row.forms ? row.forms.form_code : '-';
+          const formTitle = row.forms ? row.forms.title : formCode;
+          const dateStr = row.log_date || TODAY;
+          const dayNum = Number(String(dateStr).split('-')[2] || 1);
+          const timeStr = row.submitted_at ? new Date(row.submitted_at).toTimeString().slice(0, 5) : '00:00';
+          const userName = (row.profiles && row.profiles.full_name) || 'Staff';
+          const details = Array.isArray(row.submission_details) ? row.submission_details : [];
+
+          if (formType === 'checklist') {
+            return {
+              id: row.id.slice(0, 8).toUpperCase(),
+              dbId: row.id,
+              siteId: siteCode,
+              formCode,
+              areaCode: `${siteCode} - ${formTitle}`,
+              date: dateStr,
+              day: dayNum,
+              time: timeStr,
+              shift: row.shift || 'Harian',
+              user: userName,
+              status: row.status || 'Selesai',
+              items: details.map(d => ({
+                name: (d.extra_data && d.extra_data.item_name) || 'Item',
+                status: d.value_text || 'P',
+                remark: d.remarks || ''
+              }))
+            };
+          } else {
+            const first = details[0] || {};
+            const ex = first.extra_data || {};
+            return {
+              id: row.id.slice(0, 8).toUpperCase(),
+              dbId: row.id,
+              siteId: siteCode,
+              formCode,
+              areaCode: `${siteCode} - ${formTitle}`,
+              date: dateStr,
+              day: dayNum,
+              time: timeStr,
+              shift: row.shift || ex.meal || 'Lunch',
+              user: userName,
+              status: row.status || 'Selesai',
+              cooking: {
+                meal: ex.meal || row.shift || 'Lunch',
+                menuNo: ex.menuNo || '1',
+                dishName: ex.dishName || first.value_text || '-',
+                prodCode: ex.prodCode || '',
+                cookDone: ex.cookDone || '',
+                temp: first.value_number != null ? Number(first.value_number) : (ex.temp ?? null),
+                portStart: ex.portStart || '',
+                portEnd: ex.portEnd || '',
+                qtyPac: ex.qtyPac ?? 0,
+                remark: first.remarks || ex.remark || ''
+              }
+            };
+          }
+        });
+        saveState();
+      } catch (e) {}
     }
 
     // ==========================================
@@ -1950,7 +2054,7 @@
     // ==========================================
     // SUBMIT FORM
     // ==========================================
-    function submitChecklist() {
+    async function submitChecklist() {
       if (isReadOnlyMode || !activeQr) return;
       if (!signatureHasInk) { showToast('Mohon bubuhkan paraf digital terlebih dahulu.', 'error'); return; }
 
@@ -1959,6 +2063,8 @@
       const status = isOverdue ? 'Pending Review' : 'Selesai';
       const dayNum = Number(selectedDate.split('-')[2] || 25);
       const timeStr = new Date().toTimeString().slice(0, 5);
+      let newSub = null;
+      let detailRows = [];
 
       if (activeQr.type === 'qhse') {
         const items = QHSE_ITEMS[activeQr.areaGroup] || QHSE_ITEMS['ALL AREA'];
@@ -1968,8 +2074,14 @@
           if (!d || !d.status) { showToast(`Item "${it.name}" belum dipilih P/X.`, 'error'); return; }
           if (d.status === 'X' && !d.remark.trim()) { showToast(`Wajib isi keterangan untuk temuan X pada "${it.name}".`, 'error'); return; }
           payloadItems.push({ name: it.name, status: d.status, remark: d.remark.trim() });
+          detailRows.push({
+            row_group: 1,
+            value_text: d.status,
+            extra_data: { item_name: it.name, photo_name: d.photoName || null },
+            remarks: d.remark.trim() || null
+          });
         }
-        appState.submissions.unshift({
+        newSub = {
           id: 'SUB-' + Math.floor(1000 + Math.random() * 9000),
           siteId: activeQr.siteId,
           formCode: activeQr.formCode,
@@ -1981,13 +2093,25 @@
           user: currentAccount.name,
           status,
           items: payloadItems
-        });
+        };
       } else {
         const dishName = document.getElementById('opt-dish').value.trim();
         const tempVal = document.getElementById('opt-temp').value;
         if (!dishName || tempVal === '') { showToast('Nama Masakan dan Suhu Final wajib diisi.', 'error'); return; }
         const meal = document.getElementById('opt-meal').value;
-        appState.submissions.unshift({
+        const cookingObj = {
+          meal,
+          menuNo: document.getElementById('opt-menu-no').value || '1',
+          dishName,
+          prodCode: document.getElementById('opt-prod-code').value,
+          cookDone: document.getElementById('opt-cook-done').value,
+          temp: Number(tempVal),
+          portStart: document.getElementById('opt-port-start').value,
+          portEnd: document.getElementById('opt-port-end').value,
+          qtyPac: Number(document.getElementById('opt-qty').value || 0),
+          remark: document.getElementById('opt-remark').value
+        };
+        newSub = {
           id: 'SUB-' + Math.floor(1000 + Math.random() * 9000),
           siteId: activeQr.siteId,
           formCode: activeQr.formCode,
@@ -1998,64 +2122,58 @@
           shift: meal,
           user: currentAccount.name,
           status,
-          cooking: {
-            meal,
-            menuNo: document.getElementById('opt-menu-no').value || '1',
-            dishName,
-            prodCode: document.getElementById('opt-prod-code').value,
-            cookDone: document.getElementById('opt-cook-done').value,
-            temp: Number(tempVal),
-            portStart: document.getElementById('opt-port-start').value,
-            portEnd: document.getElementById('opt-port-end').value,
-            qtyPac: Number(document.getElementById('opt-qty').value || 0),
-            remark: document.getElementById('opt-remark').value
-          }
+          cooking: cookingObj
+        };
+        detailRows.push({
+          row_group: 1,
+          value_text: dishName,
+          value_number: Number(tempVal),
+          extra_data: cookingObj,
+          remarks: cookingObj.remark || null
         });
       }
 
+      // Simpan ke Supabase jika terkoneksi dan user sudah login Supabase Auth
+      let savedRemote = false;
+      if (isSupabaseConnected && supabaseClient && authUser) {
+        try {
+          const siteObj = SITES.find(s => s.id === newSub.siteId);
+          const formObj = appState.masterForms.find(f => f.code === newSub.formCode);
+          if (siteObj && siteObj.dbId && formObj && formObj.dbId) {
+            const { data: inserted, error: insErr } = await supabaseClient
+              .from('submissions')
+              .insert({
+                site_id: siteObj.dbId,
+                form_id: formObj.dbId,
+                user_id: authUser.id,
+                log_date: selectedDate,
+                shift: newSub.shift,
+                status: newSub.status
+              })
+              .select('id')
+              .single();
+
+            if (!insErr && inserted && inserted.id) {
+              newSub.dbId = inserted.id;
+              newSub.id = inserted.id.slice(0, 8).toUpperCase();
+              const rowsToInsert = detailRows.map(r => ({ ...r, submission_id: inserted.id }));
+              await supabaseClient.from('submission_details').insert(rowsToInsert);
+              savedRemote = true;
+            }
+          }
+        } catch (err) {}
+      }
+
+      appState.submissions.unshift(newSub);
       saveState();
       closeActiveForm();
       renderReminders();
       renderUserDashboard();
       renderAdminAll();
-      showToast(isOverdue ? 'Disubmit dengan status Pending Review (menunggu approval SPV).' : 'Laporan berhasil disubmit!', isOverdue ? 'warning' : 'success');
-    }
-
-    // ==========================================
-    // SHARED REPORT TABLE BUILDER (SORT ASCENDING BY DATE)
-    // ==========================================
-    function buildReportHtml(formCode, monthPrefix, siteIds) {
-      const formObj = appState.masterForms.find(f => f.code === formCode);
-      const isChecklist = formObj ? formObj.type === 'checklist' : formCode === 'Form/HO/QHSE/005';
-      const filtered = appState.submissions
-        .filter(s => s.formCode === formCode && s.date.startsWith(monthPrefix) && (!siteIds || siteIds.includes(s.siteId)))
-        .sort((a, b) => a.date.localeCompare(b.date) || a.time.localeCompare(b.time));
-
-      if (isChecklist) {
-        const allItems = QHSE_ITEMS['ALL AREA'];
-        let html = `<table class="w-full border-collapse text-[10px] min-w-[920px]"><thead><tr class="bg-kbs-navy text-white"><th class="border border-slate-300 px-2 py-1.5 text-left sticky left-0 bg-kbs-navy z-10 w-36">ITEM</th>`;
-        for (let d = 1; d <= 31; d++) html += `<th class="border border-slate-300 px-0.5 py-1.5 text-center w-6">${d}</th>`;
-        html += `</tr></thead><tbody>`;
-        allItems.forEach((it, idx) => {
-          html += `<tr class="${idx % 2 === 0 ? 'bg-white' : 'bg-slate-50/70'}"><td class="border border-slate-300 px-2 py-1.5 font-semibold sticky left-0 bg-inherit z-10">${idx + 1}. ${it.name}</td>`;
-          for (let d = 1; d <= 31; d++) {
-            const m = filtered.find(s => Number(s.day) === d && s.items && s.items.some(i => i.name === it.name));
-            const val = m ? (m.items.find(i => i.name === it.name)?.status || '') : '';
-            html += `<td class="border border-slate-300 text-center py-1 ${val === 'P' ? 'bg-emerald-100 text-emerald-700 font-bold' : val === 'X' ? 'bg-rose-100 text-rose-700 font-bold' : ''}">${val}</td>`;
-          }
-          html += `</tr>`;
-        });
-        return html + `</tbody></table>`;
+      if (isOverdue) {
+        showToast(savedRemote ? 'Tersimpan di Supabase dengan status Pending Review.' : 'Disubmit lokal (Pending Review). Login untuk sinkron ke Supabase.', 'warning');
       } else {
-        if (filtered.length === 0) {
-          return `<div class="p-4 text-center text-xs text-slate-400">Belum ada data pada periode ${MONTH_LABELS[monthPrefix] || monthPrefix}.</div>`;
-        }
-        let html = `<table class="w-full border-collapse text-xs min-w-[600px]"><thead><tr class="bg-kbs-navy text-white text-[10px]"><th class="border border-slate-300 px-2 py-2 text-left">Tanggal</th><th class="border border-slate-300 px-2 py-2 text-left">Site</th><th class="border border-slate-300 px-2 py-2 text-left">Meal</th><th class="border border-slate-300 px-2 py-2 text-left">Nama Masakan</th><th class="border border-slate-300 px-2 py-2 text-center">Suhu</th><th class="border border-slate-300 px-2 py-2 text-center">Pac</th><th class="border border-slate-300 px-2 py-2 text-center">Status</th></tr></thead><tbody>`;
-        filtered.forEach(s => {
-          const c = s.cooking || {};
-          html += `<tr class="bg-white hover:bg-slate-50"><td class="border border-slate-300 px-2 py-2 whitespace-nowrap font-semibold">${s.date}</td><td class="border border-slate-300 px-2 py-2">${getSiteName(s.siteId)}</td><td class="border border-slate-300 px-2 py-2">${c.meal || s.shift || '-'}</td><td class="border border-slate-300 px-2 py-2">${c.dishName || '-'}</td><td class="border border-slate-300 px-2 py-2 text-center font-bold ${c.temp < 65 ? 'text-rose-700 bg-rose-50' : 'text-emerald-700'}">${c.temp != null ? c.temp + '°C' : '-'}</td><td class="border border-slate-300 px-2 py-2 text-center">${c.qtyPac ?? '-'}</td><td class="border border-slate-300 px-2 py-2 text-center text-[10px] font-bold">${s.status}</td></tr>`;
-        });
-        return html + `</tbody></table>`;
+        showToast(savedRemote ? 'Laporan berhasil disimpan ke Supabase!' : 'Laporan tersimpan di Mode Demo Lokal.', 'success');
       }
     }
 
@@ -2114,22 +2232,113 @@
       ['summary', 'reports', 'upload'].forEach(t => {
         document.getElementById(`admin-tab-${t}`).classList.toggle('hidden', t !== tab);
         const btn = document.getElementById(`tab-btn-${t}`);
-        btn.className = t === tab
-          ? 'admin-tab-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition-all bg-kbs-navy text-white shadow-sm'
-          : 'admin-tab-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition-all text-slate-600 hover:bg-slate-100';
+        if (btn) {
+          btn.className = t === tab
+            ? 'admin-tab-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition-all bg-kbs-navy text-white shadow-sm'
+            : 'admin-tab-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold flex items-center gap-2 transition-all text-slate-600 hover:bg-slate-100';
+        }
       });
-      renderAdminAll();
+      if (tab === 'reports') renderAdminReportTab();
+      if (tab === 'upload') renderMasterFormsTable();
+      lucide.createIcons();
     }
 
     function getAdminFilteredCurrentMonth() {
-      const site = document.getElementById('admin-site-filter').value;
-      return appState.submissions.filter(s => s.date.startsWith(CURRENT_MONTH) && (site === 'ALL' || s.siteId === site));
+      const siteVal = document.getElementById('admin-site-filter').value;
+      return appState.submissions
+        .filter(s => s.date.startsWith(CURRENT_MONTH) && (siteVal === 'ALL' || s.siteId === siteVal))
+        .sort((a, b) => b.date.localeCompare(a.date));
     }
 
-    function approveSubmission(subId) {
+    function buildReportHtml(formCode, month, siteIds) {
+      const formObj = appState.masterForms.find(f => f.code === formCode);
+      const isChecklist = formObj ? formObj.type === 'checklist' : formCode === 'Form/HO/QHSE/005';
+      const list = appState.submissions
+        .filter(s => s.formCode === formCode && s.date.startsWith(month) && (!siteIds || siteIds.includes(s.siteId)))
+        .sort((a, b) => a.date.localeCompare(b.date));
+
+      if (list.length === 0) {
+        return `<div class="p-6 text-center text-xs text-slate-400">Belum ada data untuk formulir dan periode ${MONTH_LABELS[month] || month}.</div>`;
+      }
+
+      if (isChecklist) {
+        const daySet = new Set();
+        const itemMap = new Map();
+        list.forEach(s => {
+          daySet.add(s.day);
+          (s.items || []).forEach(it => {
+            if (!itemMap.has(it.name)) itemMap.set(it.name, {});
+            itemMap.get(it.name)[s.day] = it.status;
+          });
+        });
+        const days = Array.from(daySet).sort((a, b) => a - b);
+        let html = `<table class="w-full text-left border-collapse text-[11px]">
+          <thead class="bg-slate-50 text-slate-600 uppercase text-[10px]">
+            <tr>
+              <th class="py-2 px-3 border-b border-slate-200 font-semibold sticky left-0 bg-slate-50">Item Pemeriksaan</th>
+              ${days.map(d => `<th class="py-2 px-2 border-b border-slate-200 text-center font-bold">${d}</th>`).join('')}
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-100">`;
+        itemMap.forEach((vals, name) => {
+          html += `<tr>
+            <td class="py-2 px-3 font-medium text-slate-800 sticky left-0 bg-white border-r border-slate-100">${name}</td>
+            ${days.map(d => {
+              const st = vals[d] || '-';
+              const cls = st === 'P' ? 'text-emerald-700 font-bold bg-emerald-50/60' : st === 'X' ? 'text-rose-700 font-bold bg-rose-50/60' : 'text-slate-300';
+              return `<td class="py-2 px-2 text-center ${cls}">${st}</td>`;
+            }).join('')}
+          </tr>`;
+        });
+        return html + `</tbody></table>`;
+      }
+
+      return `<table class="w-full text-left border-collapse text-[11px]">
+        <thead class="bg-slate-50 text-slate-600 uppercase text-[10px]">
+          <tr>
+            <th class="py-2.5 px-3 font-semibold border-b border-slate-200">Tanggal</th>
+            <th class="py-2.5 px-3 font-semibold border-b border-slate-200">Site</th>
+            <th class="py-2.5 px-3 font-semibold border-b border-slate-200">Meal</th>
+            <th class="py-2.5 px-3 font-semibold border-b border-slate-200">Nama Masakan</th>
+            <th class="py-2.5 px-3 font-semibold border-b border-slate-200 text-center">Suhu (°C)</th>
+            <th class="py-2.5 px-3 font-semibold border-b border-slate-200 text-center">Pac</th>
+            <th class="py-2.5 px-3 font-semibold border-b border-slate-200">Status</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          ${list.map(s => {
+            const c = s.cooking || {};
+            const lowTemp = c.temp != null && c.temp < 65;
+            return `<tr class="hover:bg-slate-50/70">
+              <td class="py-2 px-3 whitespace-nowrap font-semibold text-slate-700">${s.date}</td>
+              <td class="py-2 px-3 whitespace-nowrap">${getSiteName(s.siteId)}</td>
+              <td class="py-2 px-3 whitespace-nowrap">${c.meal || s.shift || '-'}</td>
+              <td class="py-2 px-3 font-medium text-slate-800">${c.dishName || '-'}</td>
+              <td class="py-2 px-3 text-center font-bold ${lowTemp ? 'text-rose-600 bg-rose-50/50' : 'text-emerald-700'}">${c.temp ?? '-'}</td>
+              <td class="py-2 px-3 text-center">${c.qtyPac ?? '-'}</td>
+              <td class="py-2 px-3 whitespace-nowrap"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${s.status === 'Pending Review' ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700'}">${s.status}</span></td>
+            </tr>`;
+          }).join('')}
+        </tbody>
+      </table>`;
+    }
+
+    async function approveSubmission(subId) {
       const target = appState.submissions.find(s => s.id === subId);
       if (target) {
         target.status = 'Selesai';
+        if (isSupabaseConnected && supabaseClient && target.dbId) {
+          try {
+            await supabaseClient
+              .from('submissions')
+              .update({
+                status: 'Selesai',
+                approved_by: authUser ? authUser.id : null,
+                approved_at: new Date().toISOString()
+              })
+              .eq('id', target.dbId);
+          } catch (e) {}
+        }
         saveState();
         renderAdminAll();
         renderUserDashboard();
