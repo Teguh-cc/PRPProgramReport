@@ -156,7 +156,7 @@
             <div class="bg-white rounded-md px-1.5 py-0.5 shadow-sm shrink-0">
               <svg class="h-7 w-auto" viewBox="0 0 260 120" aria-label="Logo KBS Kulina Berkah Sehati"><use href="#kbs-logo-svg"></use></svg>
             </div>
-            <span class="text-[10px] font-semibold bg-white/15 px-2.5 py-0.5 rounded-full shrink-0" id="mobile-today-date">25 Des 2026</span>
+            <span class="text-[10px] font-semibold bg-white/15 px-2.5 py-0.5 rounded-full shrink-0" id="mobile-today-date">-</span>
           </div>
 
           <div class="flex items-start gap-2.5 min-w-0">
@@ -192,7 +192,7 @@
             <div class="flex items-center justify-between no-print">
               <div>
                 <h3 class="text-sm font-bold text-kbs-navy">Dashboard Saya</h3>
-                <p class="text-[11px] text-slate-500">Periode Desember 2026 (Bulan Berjalan)</p>
+                <p id="u-dash-period-label" class="text-[11px] text-slate-500">Periode Bulan Berjalan</p>
               </div>
               <span class="text-[10px] font-bold bg-blue-50 text-kbs-navy px-2 py-1 rounded-full" id="mobile-dash-site-count">1 Site</span>
             </div>
@@ -241,10 +241,7 @@
                   class="w-full text-[11px] font-semibold bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 focus:outline-none focus:ring-2 focus:ring-kbs-orange"></select>
                 <select id="u-report-month" onchange="renderUserReportPreview()"
                   class="w-full text-[11px] font-semibold bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 focus:outline-none focus:ring-2 focus:ring-kbs-orange">
-                  <option value="2026-12">Desember 2026 (Bulan Berjalan)</option>
-                  <option value="2026-11">November 2026</option>
-                  <option value="2026-10">Oktober 2026</option>
-                  <option value="2026-09">September 2026</option>
+                  <option value="">Memuat periode...</option>
                 </select>
                 <div class="grid grid-cols-2 gap-2">
                   <button onclick="exportReportCsv('user')"
@@ -266,7 +263,7 @@
                   <svg class="h-6 w-auto shrink-0" viewBox="0 0 260 120"><use href="#kbs-logo-svg"></use></svg>
                   <div class="text-right min-w-0">
                     <div class="text-[9px] font-bold text-kbs-navy truncate" id="u-report-header-title">Form/HO/OPT/003</div>
-                    <div class="text-[8px] text-slate-500" id="u-report-header-period">Desember 2026</div>
+                    <div class="text-[8px] text-slate-500" id="u-report-header-period">-</div>
                   </div>
                 </div>
                 <div id="u-report-table-container" class="overflow-x-auto max-h-56"></div>
@@ -438,14 +435,14 @@
         </div>
       </div>
 
-      <!-- TAB 1: RINGKASAN DASHBOARD (BULAN BERJALAN: DESEMBER 2026) -->
+      <!-- TAB 1: RINGKASAN DASHBOARD (BULAN BERJALAN) -->
       <div id="admin-tab-summary" class="space-y-6">
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div class="bg-white rounded-2xl p-5 border border-slate-200 shadow-sm flex items-start justify-between">
             <div>
               <p class="text-xs font-semibold text-slate-500 uppercase tracking-wide">Total Pengisian</p>
               <h3 class="text-2xl sm:text-3xl font-extrabold text-kbs-navy mt-1" id="kpi-total">0</h3>
-              <p class="text-[11px] text-slate-500 font-medium mt-1">Desember 2026 (Berjalan)</p>
+              <p id="admin-kpi-period-label" class="text-[11px] text-slate-500 font-medium mt-1">Bulan Berjalan</p>
             </div>
             <div class="w-11 h-11 rounded-xl bg-blue-50 text-kbs-slate flex items-center justify-center">
               <i data-lucide="file-check" class="w-6 h-6"></i>
@@ -488,7 +485,7 @@
             <div class="flex items-center justify-between mb-4">
               <div>
                 <h3 class="text-sm font-bold text-kbs-navy">Kepatuhan 10 Site</h3>
-                <p class="text-xs text-slate-500">Desember 2026</p>
+                <p id="admin-chart-period-label" class="text-xs text-slate-500">Bulan Berjalan</p>
               </div>
               <i data-lucide="bar-chart-2" class="w-5 h-5 text-slate-400"></i>
             </div>
@@ -498,7 +495,7 @@
           <div class="bg-white rounded-2xl border border-slate-200 shadow-sm lg:col-span-2 overflow-hidden flex flex-col">
             <div class="p-5 border-b border-slate-100 flex items-center justify-between">
               <div>
-                <h3 class="text-sm font-bold text-kbs-navy">Riwayat Terbaru &amp; Approval (Desember 2026)</h3>
+                <h3 class="text-sm font-bold text-kbs-navy">Riwayat Terbaru &amp; Approval (<span id="admin-history-period-label">Bulan Berjalan</span>)</h3>
                 <p class="text-xs text-slate-500">Klik <strong>Approve</strong> pada baris berstatus <em>Pending Review</em></p>
               </div>
               <button onclick="resetDemoData()" class="text-[11px] font-semibold text-slate-500 hover:text-rose-600 flex items-center gap-1">
@@ -536,10 +533,7 @@
               <label for="admin-report-month" class="block text-[11px] font-semibold text-slate-500 mb-1">Periode Cetak (Bulanan)</label>
               <select id="admin-report-month" onchange="renderAdminReportTab()"
                 class="w-full text-xs sm:text-sm font-semibold bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 focus:outline-none focus:ring-2 focus:ring-kbs-orange">
-                <option value="2026-12">Desember 2026 (Bulan Berjalan)</option>
-                <option value="2026-11">November 2026</option>
-                <option value="2026-10">Oktober 2026</option>
-                <option value="2026-09">September 2026</option>
+                <option value="">Memuat periode...</option>
               </select>
             </div>
           </div>
@@ -566,7 +560,7 @@
             <div class="col-span-5 sm:col-span-7 p-2.5 border-r-2 border-slate-800 flex flex-col items-center justify-center text-center">
               <div class="text-[10px] font-bold tracking-widest text-slate-500 uppercase">FORMULIR</div>
               <div id="report-doc-title" class="text-xs sm:text-sm font-extrabold text-kbs-navy leading-snug mt-0.5">COOKING DAN PORTIONING</div>
-              <div class="text-[10px] text-slate-500 mt-1">Periode: <span id="report-doc-period" class="font-bold text-slate-800">Desember 2026</span></div>
+              <div class="text-[10px] text-slate-500 mt-1">Periode: <span id="report-doc-period" class="font-bold text-slate-800">-</span></div>
             </div>
             <div class="col-span-4 sm:col-span-3 text-[10px] sm:text-[11px] divide-y divide-slate-800 flex flex-col justify-center">
               <div class="px-2 py-1 flex justify-between gap-2">
@@ -757,7 +751,7 @@
               </div>
               <div>
                 <label class="block text-[11px] font-semibold text-slate-600 mb-1">Tgl Berlaku</label>
-                <input id="new-form-date" type="date" value="2026-12-25" class="w-full text-xs border border-slate-200 rounded-xl px-2 py-2" />
+                <input id="new-form-date" type="date" class="w-full text-xs border border-slate-200 rounded-xl px-2 py-2" />
               </div>
               <button type="submit"
                 class="w-full bg-kbs-navy hover:bg-kbs-slate text-white text-xs font-bold py-2.5 rounded-xl transition-all flex items-center justify-center gap-1.5">
@@ -1063,6 +1057,8 @@
         try { await supabaseClient.auth.signOut(); } catch (e) {}
       }
       currentAccount = ACCOUNTS.budi;
+      const simSel = document.getElementById('sim-account-select');
+      if (simSel) simSel.value = 'budi';
       updateAuthHeaderUI(null);
       renderUserHeader();
       renderReminders();
@@ -1111,7 +1107,7 @@
             if (!qErr && qrData && qrData.length > 0) {
               QR_CODES.length = 0;
               qrData.forEach(q => {
-                if (q.sites && q.forms) {
+                if (q.sites && q.forms && (!PILOT_SITE_CODE || q.sites.code === PILOT_SITE_CODE)) {
                   QR_CODES.push({
                     code: q.qr_token,
                     siteId: q.sites.code,
@@ -1223,6 +1219,9 @@
     // ==========================================
     // KONFIGURASI 10 SITE RESMI, AKUN & QR CODES
     // ==========================================
+    // Filter periode pilot test (ubah ke null saat rollout ke seluruh 10 site)
+    const PILOT_SITE_CODE = 'RS-FTM';
+
     const INDO_MONTHS = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
     const INDO_MONTHS_SHORT = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
     function formatLocalDateISO(d) {
@@ -1296,19 +1295,11 @@
 
     const QR_CODES = [
       {
-        code: 'AJM - Cooking dan Portioning',
-        siteId: 'AJM',
+        code: 'RS-FTM - Cooking dan Portioning',
+        siteId: 'RS-FTM',
         formCode: 'Form/HO/OPT/003',
         formTitle: 'Cooking dan Portioning',
         type: 'opt'
-      },
-      {
-        code: 'AJM - Pemeriksaan Kebersihan & Kondisi Lingkungan Kerja',
-        siteId: 'AJM',
-        formCode: 'Form/HO/QHSE/005',
-        formTitle: 'Pemeriksaan Kebersihan & Kondisi Lingkungan Kerja',
-        type: 'qhse',
-        areaGroup: 'AREA DISHWASHING'
       },
       {
         code: 'RS-FTM - Pemeriksaan Kebersihan & Kondisi Lingkungan Kerja',
@@ -1317,14 +1308,6 @@
         formTitle: 'Pemeriksaan Kebersihan & Kondisi Lingkungan Kerja',
         type: 'qhse',
         areaGroup: 'ALL AREA'
-      },
-      {
-        code: 'KPP-MB - Pemeriksaan Kebersihan & Kondisi Lingkungan Kerja',
-        siteId: 'KPP-MB',
-        formCode: 'Form/HO/QHSE/005',
-        formTitle: 'Pemeriksaan Kebersihan & Kondisi Lingkungan Kerja',
-        type: 'qhse',
-        areaGroup: 'AREA DISHWASHING'
       }
     ];
 
@@ -1538,7 +1521,15 @@
     // INIT
     // ==========================================
     document.addEventListener('DOMContentLoaded', () => {
+      const curMonthLabel = MONTH_LABELS[CURRENT_MONTH] || CURRENT_MONTH;
       document.getElementById('mobile-today-date').textContent = TODAY_LABEL;
+      const setTxt = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
+      setTxt('u-dash-period-label', `Periode ${curMonthLabel} (Bulan Berjalan)`);
+      setTxt('u-report-header-period', curMonthLabel);
+      setTxt('report-doc-period', curMonthLabel);
+      setTxt('admin-kpi-period-label', `${curMonthLabel} (Berjalan)`);
+      setTxt('admin-chart-period-label', curMonthLabel);
+      setTxt('admin-history-period-label', curMonthLabel);
       populateMonthDropdowns();
       const newFormDateEl = document.getElementById('new-form-date');
       if (newFormDateEl) newFormDateEl.value = TODAY;
@@ -1757,7 +1748,12 @@
 
     function renderQrOptions() {
       const el = document.getElementById('qr-options-list');
-      el.innerHTML = QR_CODES.map(q => `
+      const visibleQrs = PILOT_SITE_CODE ? QR_CODES.filter(q => q.siteId === PILOT_SITE_CODE) : QR_CODES;
+      if (visibleQrs.length === 0) {
+        el.innerHTML = `<div class="p-4 text-center text-xs text-slate-400 border border-dashed border-slate-200 rounded-xl">Belum ada QR Code aktif untuk site <strong>${PILOT_SITE_CODE}</strong>.</div>`;
+        return;
+      }
+      el.innerHTML = visibleQrs.map(q => `
         <button onclick="selectQrCode('${q.code.replace(/'/g, "\\'")}')"
           class="w-full flex items-center justify-between p-3 rounded-xl border border-slate-200 hover:border-kbs-orange hover:bg-orange-50/50 transition-all text-left gap-2">
           <div class="min-w-0">
@@ -1819,7 +1815,7 @@
 
     function handleScannedQrText(text) {
       const clean = String(text || '').trim();
-      const matched = QR_CODES.find(q => q.code.toLowerCase() === clean.toLowerCase());
+      const matched = QR_CODES.find(q => q.code.toLowerCase() === clean.toLowerCase() && (!PILOT_SITE_CODE || q.siteId === PILOT_SITE_CODE));
       if (matched) {
         closeQrModal();
         openFormByQr(matched, TODAY, null);
@@ -1833,6 +1829,10 @@
         const site = SITES.find(s => s.id.toLowerCase() === siteCode.toLowerCase());
         const form = appState.masterForms.find(f => f.title.toLowerCase() === formTitle.toLowerCase());
         if (site && form) {
+          if (PILOT_SITE_CODE && site.id !== PILOT_SITE_CODE) {
+            showToast(`Periode pilot hanya menerima QR site ${getSiteName(PILOT_SITE_CODE)} (${PILOT_SITE_CODE}).`, 'warning');
+            return;
+          }
           closeQrModal();
           openFormByQr({
             code: clean,
@@ -1909,6 +1909,7 @@
     function onFormDateChange(newDate) {
       activeDatePreset = newDate;
       updateOverdueBanner(newDate);
+      updateDefaultProdCode();
     }
 
     function updateOverdueBanner(dateVal) {
@@ -1961,7 +1962,7 @@
             <div class="grid grid-cols-2 gap-2.5">
               <div>
                 <label class="block text-[10px] font-semibold text-slate-500 mb-1">Shift / Meal</label>
-                <select id="opt-meal" ${dis} class="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 font-semibold disabled:opacity-60">
+                <select id="opt-meal" ${dis} onchange="updateDefaultProdCode()" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-2 font-semibold disabled:opacity-60">
                   ${['Breakfast', 'Lunch', 'Dinner', 'Supper'].map(m => `<option ${m === mealVal ? 'selected' : ''}>${m}</option>`).join('')}
                 </select>
               </div>
@@ -1976,7 +1977,7 @@
             </div>
             <div>
               <label class="block text-[10px] font-semibold text-slate-500 mb-1">Kode Produksi</label>
-              <input id="opt-prod-code" ${dis} type="text" value="LN / 25-12-2026" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 disabled:opacity-60" />
+              <input id="opt-prod-code" ${dis} type="text" value="${buildProdCode(mealVal, activeDatePreset || TODAY)}" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 disabled:opacity-60" />
             </div>
             <div class="grid grid-cols-2 gap-2.5">
               <div>
@@ -2059,6 +2060,20 @@
         if (!sigCanvas || !signatureHasInk) return resolve(null);
         sigCanvas.toBlob(blob => resolve(blob), 'image/png');
       });
+    }
+    function buildProdCode(meal, isoDate) {
+      const prefixMap = { Breakfast: 'BF', Lunch: 'LN', Dinner: 'DN', Supper: 'SP' };
+      const prefix = prefixMap[meal] || 'LN';
+      const parts = String(isoDate || TODAY).split('-');
+      const dmy = parts.length === 3 ? `${parts[2]}-${parts[1]}-${parts[0]}` : isoDate;
+      return `${prefix} / ${dmy}`;
+    }
+    function updateDefaultProdCode() {
+      const mealEl = document.getElementById('opt-meal');
+      const prodEl = document.getElementById('opt-prod-code');
+      if (mealEl && prodEl) {
+        prodEl.value = buildProdCode(mealEl.value, document.getElementById('form-log-date')?.value || activeDatePreset || TODAY);
+      }
     }
     function checkTempWarning(val) {
       document.getElementById('temp-warning-box').classList.toggle('hidden', !(val !== '' && Number(val) < 65));
