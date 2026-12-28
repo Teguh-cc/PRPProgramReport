@@ -1040,6 +1040,7 @@
         const { data, error } = await supabaseClient.auth.signInWithPassword({ email, password });
         if (error) throw error;
         await loadUserProfile(data.user);
+        await syncFromSupabase();
         closeAuthModal();
         showToast(`Berhasil login sebagai ${currentAccount.name}`, 'success');
         e.target.reset();
@@ -2002,6 +2003,7 @@
     }
     function setItemPhoto(id, inputEl) {
       if (inputEl.files && inputEl.files[0]) {
+        if (!qhseDraft[id]) qhseDraft[id] = { status: 'X', remark: '', photoName: '' };
         qhseDraft[id].photoName = inputEl.files[0].name;
         renderMobileForm();
       }
@@ -2039,6 +2041,7 @@
       sigCanvas.addEventListener('touchstart', start, { passive: false });
       sigCanvas.addEventListener('touchmove', move, { passive: false });
       sigCanvas.addEventListener('touchend', end);
+      window.addEventListener('resize', resizeSignatureCanvas);
     }
     function resizeSignatureCanvas() {
       if (!sigCanvas) return;
@@ -2325,23 +2328,32 @@
 
     async function approveSubmission(subId) {
       const target = appState.submissions.find(s => s.id === subId);
-      if (target) {
-        target.status = 'Selesai';
-        if (isSupabaseConnected && supabaseClient && target.dbId) {
-          try {
-            await supabaseClient
-              .from('submissions')
-              .update({
-                status: 'Selesai',
-                approved_by: authUser ? authUser.id : null,
-                approved_at: new Date().toISOString()
-              })
-              .eq('id', target.dbId);
-          } catch (e) {}
+      if (!target) return;
+
+      let remoteFailed = false;
+      if (isSupabaseConnected && supabaseClient && target.dbId) {
+        try {
+          const { error } = await supabaseClient
+            .from('submissions')
+            .update({
+              status: 'Selesai',
+              approved_by: authUser ? authUser.id : null,
+              approved_at: new Date().toISOString()
+            })
+            .eq('id', target.dbId);
+          if (error) throw error;
+        } catch (e) {
+          remoteFailed = true;
         }
-        saveState();
-        renderAdminAll();
-        renderUserDashboard();
+      }
+
+      target.status = 'Selesai';
+      saveState();
+      renderAdminAll();
+      renderUserDashboard();
+      if (remoteFailed) {
+        showToast(`Laporan ${subId} di-approve lokal, namun gagal sinkron ke Supabase.`, 'warning');
+      } else {
         showToast(`Laporan ${subId} telah di-approve.`, 'success');
       }
     }
@@ -2376,7 +2388,7 @@
         const isPend = s.status === 'Pending Review';
         const summary = s.items
           ? `${s.items.length} item (${s.items.filter(i => i.status === 'X').length} X)`
-          : `${s.cooking.dishName} • ${s.cooking.temp}°C • ${s.cooking.qtyPac} pac`;
+          : `${s.cooking?.dishName || '-'} • ${s.cooking?.temp ?? '-'}°C • ${s.cooking?.qtyPac ?? 0} pac`;
         return `
           <tr class="hover:bg-slate-50/80">
             <td class="py-3 px-4 whitespace-nowrap"><div class="font-semibold text-slate-700">${s.date}</div><div class="text-[10px] text-slate-400">${s.time} • ${s.user}</div></td>
