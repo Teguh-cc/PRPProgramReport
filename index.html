@@ -170,7 +170,7 @@
           </div>
 
           <!-- Simulasi Akun User Switcher -->
-          <div class="flex items-center justify-between gap-2 bg-kbs-slate/50 border border-white/10 rounded-xl px-2.5 py-1.5">
+          <div id="sim-account-wrapper" class="flex items-center justify-between gap-2 bg-kbs-slate/50 border border-white/10 rounded-xl px-2.5 py-1.5">
             <span class="text-[10px] text-slate-200 font-medium flex items-center gap-1 shrink-0">
               <i data-lucide="users" class="w-3 h-3 text-kbs-orange"></i>
               Simulasi Akun:
@@ -941,6 +941,8 @@
       authUser = user;
       const btn = document.getElementById('btn-auth-header');
       const label = document.getElementById('btn-auth-header-label');
+      const simWrap = document.getElementById('sim-account-wrapper');
+      if (simWrap) simWrap.classList.toggle('hidden', Boolean(user));
       if (!btn || !label) return;
       if (user) {
         btn.className = 'flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-emerald-600/90 hover:bg-rose-600 border border-emerald-400/40 text-white transition-all';
@@ -988,7 +990,7 @@
         const isAdmin = profile ? profile.role === 'admin_ho' : false;
         const allowedSites = (profile && Array.isArray(profile.allowed_site_ids) && profile.allowed_site_ids.length > 0)
           ? profile.allowed_site_ids
-          : (isAdmin ? SITES.map(s => s.id) : ['AJM']);
+          : (isAdmin ? SITES.map(s => s.id) : ['RS-FTM']);
 
         currentAccount = {
           id: user.id,
@@ -1221,16 +1223,36 @@
     // ==========================================
     // KONFIGURASI 10 SITE RESMI, AKUN & QR CODES
     // ==========================================
-    const CURRENT_MONTH = '2026-12';
-    const TODAY = '2026-12-25';
-    const YESTERDAY = '2026-12-24';
+    const INDO_MONTHS = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
+    const INDO_MONTHS_SHORT = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
+    function formatLocalDateISO(d) {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${day}`;
+    }
+    const _now = new Date();
+    const _yesterday = new Date(_now.getFullYear(), _now.getMonth(), _now.getDate() - 1);
+    const TODAY = formatLocalDateISO(_now);
+    const YESTERDAY = formatLocalDateISO(_yesterday);
+    const CURRENT_MONTH = TODAY.slice(0, 7);
+    const TODAY_LABEL = `${_now.getDate()} ${INDO_MONTHS_SHORT[_now.getMonth()]} ${_now.getFullYear()}`;
 
-    const MONTH_LABELS = {
-      '2026-12': 'Desember 2026',
-      '2026-11': 'November 2026',
-      '2026-10': 'Oktober 2026',
-      '2026-09': 'September 2026',
-    };
+    const MONTH_LABELS = {};
+    for (let i = 0; i < 6; i++) {
+      const md = new Date(_now.getFullYear(), _now.getMonth() - i, 1);
+      const key = `${md.getFullYear()}-${String(md.getMonth() + 1).padStart(2, '0')}`;
+      MONTH_LABELS[key] = `${INDO_MONTHS[md.getMonth()]} ${md.getFullYear()}`;
+    }
+
+    function populateMonthDropdowns() {
+      const keys = Object.keys(MONTH_LABELS).slice(0, 4);
+      const opts = keys.map((k, idx) => `<option value="${k}">${MONTH_LABELS[k]}${idx === 0 ? ' (Bulan Berjalan)' : ''}</option>`).join('');
+      const uM = document.getElementById('u-report-month');
+      const aM = document.getElementById('admin-report-month');
+      if (uM) uM.innerHTML = opts;
+      if (aM) aM.innerHTML = opts;
+    }
 
     const SITES = [
       { id: 'HO', name: 'Head Office' },
@@ -1516,7 +1538,10 @@
     // INIT
     // ==========================================
     document.addEventListener('DOMContentLoaded', () => {
-      document.getElementById('mobile-today-date').textContent = '25 Des 2026';
+      document.getElementById('mobile-today-date').textContent = TODAY_LABEL;
+      populateMonthDropdowns();
+      const newFormDateEl = document.getElementById('new-form-date');
+      if (newFormDateEl) newFormDateEl.value = TODAY;
       populateSiteFilter();
       populateFormDropdowns();
       renderQrOptions();
@@ -2004,10 +2029,36 @@
     }
     function setItemPhoto(id, inputEl) {
       if (inputEl.files && inputEl.files[0]) {
-        if (!qhseDraft[id]) qhseDraft[id] = { status: 'X', remark: '', photoName: '' };
+        if (!qhseDraft[id]) qhseDraft[id] = { status: 'X', remark: '', photoName: '', photoFile: null };
         qhseDraft[id].photoName = inputEl.files[0].name;
+        qhseDraft[id].photoFile = inputEl.files[0];
         renderMobileForm();
       }
+    }
+
+    async function uploadAssetToStorage(fileOrBlob, folder, fileName) {
+      if (!isSupabaseConnected || !supabaseClient || !fileOrBlob) return null;
+      try {
+        const safeName = String(fileName || 'asset.png').replace(/[^a-zA-Z0-9._-]/g, '_');
+        const path = `${folder}/${TODAY}/${Date.now()}_${safeName}`;
+        const { error: upErr } = await supabaseClient
+          .storage
+          .from('checklist-assets')
+          .upload(path, fileOrBlob, { upsert: true, contentType: fileOrBlob.type || 'image/png' });
+        if (upErr) throw upErr;
+        const { data: pub } = supabaseClient.storage.from('checklist-assets').getPublicUrl(path);
+        return pub?.publicUrl || null;
+      } catch (err) {
+        console.warn('[Storage Upload Warning]', err.message || err);
+        return null;
+      }
+    }
+
+    function getSignatureBlob() {
+      return new Promise(resolve => {
+        if (!sigCanvas || !signatureHasInk) return resolve(null);
+        sigCanvas.toBlob(blob => resolve(blob), 'image/png');
+      });
     }
     function checkTempWarning(val) {
       document.getElementById('temp-warning-box').classList.toggle('hidden', !(val !== '' && Number(val) < 65));
@@ -2081,6 +2132,8 @@
           detailRows.push({
             row_group: 1,
             value_text: d.status,
+            photo_file: d.photoFile || null,
+            photo_name: d.photoName || null,
             extra_data: { item_name: it.name, photo_name: d.photoName || null },
             remarks: d.remark.trim() || null
           });
@@ -2147,6 +2200,9 @@
             throw new Error('Site atau Form belum memiliki dbId dari Supabase.');
           }
 
+          const sigBlob = await getSignatureBlob();
+          const signatureUrl = sigBlob ? await uploadAssetToStorage(sigBlob, 'signatures', `${newSub.siteId}_${authUser.id.slice(0, 8)}.png`) : null;
+
           const { data: inserted, error: insErr } = await supabaseClient
             .from('submissions')
             .insert({
@@ -2155,7 +2211,8 @@
               user_id: authUser.id,
               log_date: selectedDate,
               shift: newSub.shift,
-              status: newSub.status
+              status: newSub.status,
+              signature_url: signatureUrl
             })
             .select('id')
             .single();
@@ -2165,7 +2222,19 @@
           if (inserted?.id) {
             newSub.dbId = inserted.id;
             newSub.id = inserted.id.slice(0, 8).toUpperCase();
-            const rowsToInsert = detailRows.map(r => ({ ...r, submission_id: inserted.id }));
+            newSub.signatureUrl = signatureUrl;
+            const rowsToInsert = [];
+            for (const r of detailRows) {
+              const photoUrl = r.photo_file
+                ? await uploadAssetToStorage(r.photo_file, 'photos', r.photo_name || 'bukti.jpg')
+                : null;
+              const { photo_file, photo_name, ...cleanRow } = r;
+              rowsToInsert.push({
+                ...cleanRow,
+                submission_id: inserted.id,
+                photo_url: photoUrl
+              });
+            }
             const { error: detErr } = await supabaseClient
               .from('submission_details')
               .insert(rowsToInsert);
@@ -2718,7 +2787,7 @@
 
     function renderParsedLiveMobilePreview() {
       if (!parsedFormDraft) return;
-      document.getElementById('live-preview-header').textContent = `Ajinomoto • ${parsedFormDraft.code} — ${parsedFormDraft.title}`;
+      document.getElementById('live-preview-header').textContent = `RS Fatmawati • ${parsedFormDraft.code} — ${parsedFormDraft.title}`;
       const el = document.getElementById('live-preview-fields');
       if (parsedFormDraft.type === 'checklist') {
         el.innerHTML = parsedFormDraft.items.map((it, i) => `
@@ -2782,8 +2851,8 @@
 
       if (!QR_CODES.some(q => q.formCode === parsedFormDraft.code)) {
         QR_CODES.push({
-          code: `AJM - ${parsedFormDraft.title}`,
-          siteId: 'AJM',
+          code: `RS-FTM - ${parsedFormDraft.title}`,
+          siteId: 'RS-FTM',
           formCode: parsedFormDraft.code,
           formTitle: parsedFormDraft.title,
           type: parsedFormDraft.type === 'checklist' ? 'qhse' : 'opt',
