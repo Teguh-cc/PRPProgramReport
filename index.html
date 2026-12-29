@@ -123,6 +123,11 @@
             <span class="hidden md:inline font-normal opacity-90">(Dashboard HO)</span>
           </button>
         </div>
+        <button id="btn-db-toggle" onclick="toggleDemoMode()" title="Ganti Mode Demo / Supabase Live"
+          class="hidden sm:flex items-center gap-1 px-2.5 py-2 rounded-xl text-[10px] font-bold bg-white/10 hover:bg-white/20 border border-white/15 text-amber-200 transition-all">
+          <i data-lucide="flask-conical" class="w-3.5 h-3.5"></i>
+          <span id="btn-db-toggle-label">Mode Demo</span>
+        </button>
         <button id="btn-auth-header" onclick="handleHeaderAuthClick()"
           class="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-white/10 hover:bg-white/20 border border-white/15 text-white transition-all">
           <i data-lucide="log-in" class="w-4 h-4"></i>
@@ -881,14 +886,55 @@
 
   <script>
     // ==========================================
-    // KONFIGURASI SUPABASE (PUBLISHABLE KEY ONLY)
+    // KONFIGURASI MODE & SUPABASE (PUBLISHABLE KEY ONLY)
     // ==========================================
+    const URL_PARAMS = new URLSearchParams(window.location.search);
+    const FORCE_DEMO = URL_PARAMS.get('demo') === '1' || localStorage.getItem('kbs_force_demo') === '1';
+    const PILOT_SITE_CODE = URL_PARAMS.get('pilot') || null; // null = seluruh 10 site (PRD v2.0)
     const SUPABASE_URL = 'https://gbsgxgqqlftkxxyehmeo.supabase.co';
     const SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_WQKlIFhgncXGYyjxXoJ0Pw_aCED4qjD';
     let supabaseClient = null;
     let isSupabaseConnected = false;
 
+    // Normalisasi kode site DB lama (tanpa tanda hubung) -> standar PRD v2.0
+    const SITE_CODE_ALIASES = {
+      RSFTM: 'RS-FTM', RSMTR: 'RS-MTR', RSHAM: 'RS-HAM',
+      KPPSP: 'KPP-SP', KPPMBP: 'KPP-MB', KPPM94: 'KPP-M94', KPPKLP: 'KPP-KAL'
+    };
+    function normalizeSiteCode(code) {
+      const c = String(code || '').trim();
+      return SITE_CODE_ALIASES[c.toUpperCase()] || c;
+    }
+    function normalizeQrToken(token) {
+      return String(token || '').replace(/^([A-Za-z0-9]+)(\s+-\s+)/, (_m, code, sep) => `${normalizeSiteCode(code)}${sep}`);
+    }
+    function updateDbBadge(mode) {
+      const badge = document.getElementById('db-status-badge');
+      const toggle = document.getElementById('btn-db-toggle');
+      const toggleLabel = document.getElementById('btn-db-toggle-label');
+      if (badge) {
+        const live = mode === 'live';
+        badge.className = `text-[9px] font-bold px-2 py-0.5 rounded-full ${live ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/30' : 'bg-amber-500/20 text-amber-200 border border-amber-400/30'} hidden sm:inline-flex items-center gap-1`;
+        badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full ${live ? 'bg-emerald-300' : 'bg-amber-300'}"></span> ${live ? 'Supabase Live' : mode === 'checking' ? 'Memeriksa DB...' : 'Mode Demo Lokal'}`;
+      }
+      if (toggleLabel) toggleLabel.textContent = mode === 'live' ? 'Ke Mode Demo' : 'Ke Supabase';
+      if (toggle) toggle.classList.toggle('hidden', mode === 'checking');
+    }
+    function toggleDemoMode() {
+      if (FORCE_DEMO) localStorage.removeItem('kbs_force_demo');
+      else localStorage.setItem('kbs_force_demo', '1');
+      const u = new URL(window.location.href);
+      u.searchParams.delete('pilot');
+      u.searchParams.delete('demo');
+      if (!FORCE_DEMO) u.searchParams.set('demo', '1');
+      window.location.href = u.toString();
+    }
+
     function initSupabaseClient() {
+      if (FORCE_DEMO) {
+        updateDbBadge('demo');
+        return;
+      }
       const badge = document.getElementById('db-status-badge');
       try {
         if (window.supabase && SUPABASE_URL && SUPABASE_PUBLISHABLE_KEY) {
@@ -904,10 +950,8 @@
           });
         }
       } catch (err) {
-        if (badge) {
-          badge.className = 'text-[9px] font-bold px-2 py-0.5 rounded-full bg-slate-500/20 text-slate-200 border border-slate-400/30 hidden sm:inline-flex items-center gap-1';
-          badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-slate-300"></span> Mode Lokal`;
-        }
+        console.warn('[Supabase Init Error]', err);
+        updateDbBadge('demo');
       }
     }
 
@@ -927,8 +971,11 @@
     }
 
     function continueAsDemo() {
-      closeAuthModal();
-      showToast('Anda menggunakan Mode Demo lokal.', 'info');
+      localStorage.setItem('kbs_force_demo', '1');
+      const u = new URL(window.location.href);
+      u.searchParams.delete('pilot');
+      u.searchParams.set('demo', '1');
+      window.location.href = u.toString();
     }
 
     function updateAuthHeaderUI(user) {
@@ -983,8 +1030,8 @@
         const initials = fullName.split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase() || 'US';
         const isAdmin = profile ? profile.role === 'admin_ho' : false;
         const allowedSites = (profile && Array.isArray(profile.allowed_site_ids) && profile.allowed_site_ids.length > 0)
-          ? profile.allowed_site_ids
-          : (isAdmin ? SITES.map(s => s.id) : ['RS-FTM']);
+          ? profile.allowed_site_ids.map(normalizeSiteCode)
+          : (isAdmin ? SITES.map(s => s.id) : []);
 
         currentAccount = {
           id: user.id,
@@ -1006,9 +1053,10 @@
           name: user.email.split('@')[0],
           position: 'Staff Terdaftar',
           avatar: user.email.slice(0, 2).toUpperCase(),
-          sites: SITES.map(s => s.id),
+          sites: [],
           isAdmin: false
         };
+        showToast('Baris profil belum ada di public.profiles — form dibuka Mode Lihat Saja.', 'warning');
         renderUserHeader();
         renderReminders();
         renderUserDashboard();
@@ -1074,7 +1122,7 @@
         const { data: sitesData, error: sErr } = await supabaseClient.from('sites').select('id, code, name, is_active').eq('is_active', true);
         if (!sErr && sitesData && sitesData.length > 0) {
           SITES.length = 0;
-          sitesData.forEach(s => SITES.push({ id: s.code, dbId: s.id, name: s.name }));
+          sitesData.forEach(s => SITES.push({ id: normalizeSiteCode(s.code), dbId: s.id, name: s.name }));
           populateSiteFilter();
           renderUserHeader();
         }
@@ -1094,10 +1142,7 @@
 
         if (!sErr && !fErr) {
           isSupabaseConnected = true;
-          if (badge) {
-            badge.className = 'text-[9px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-200 border border-emerald-400/30 hidden sm:inline-flex items-center gap-1';
-            badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-emerald-300"></span> Supabase Live`;
-          }
+          updateDbBadge('live');
           // Sinkronisasi daftar QR Code dari site_qr_codes
           try {
             const { data: qrData, error: qErr } = await supabaseClient
@@ -1107,10 +1152,11 @@
             if (!qErr && qrData && qrData.length > 0) {
               QR_CODES.length = 0;
               qrData.forEach(q => {
-                if (q.sites && q.forms && (!PILOT_SITE_CODE || q.sites.code === PILOT_SITE_CODE)) {
+                const siteCode = normalizeSiteCode(q.sites && q.sites.code);
+                if (q.sites && q.forms && (!PILOT_SITE_CODE || siteCode === PILOT_SITE_CODE)) {
                   QR_CODES.push({
-                    code: q.qr_token,
-                    siteId: q.sites.code,
+                    code: normalizeQrToken(q.qr_token),
+                    siteId: siteCode,
                     formCode: q.forms.form_code,
                     formTitle: q.forms.title,
                     type: q.forms.form_type === 'checklist' ? 'qhse' : 'opt',
@@ -1132,11 +1178,9 @@
           throw sErr || fErr;
         }
       } catch (e) {
+        console.error('[Supabase Sync Error]', e);
         isSupabaseConnected = false;
-        if (badge) {
-          badge.className = 'text-[9px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-200 border border-amber-400/30 hidden sm:inline-flex items-center gap-1';
-          badge.innerHTML = `<span class="w-1.5 h-1.5 rounded-full bg-amber-300"></span> Mode Demo Lokal`;
-        }
+        updateDbBadge('demo');
       }
     }
 
@@ -1150,11 +1194,18 @@
           .limit(200);
 
         if (subErr || !subData) return;
-        if (subData.length === 0) return;
+        if (subData.length === 0) {
+          appState.submissions = [];
+          saveState();
+          renderReminders();
+          renderUserDashboard();
+          renderAdminAll();
+          return;
+        }
 
         appState.submissions = subData.map(row => {
           const formType = row.forms ? row.forms.form_type : 'checklist';
-          const siteCode = row.sites ? row.sites.code : '-';
+          const siteCode = row.sites ? normalizeSiteCode(row.sites.code) : '-';
           const formCode = row.forms ? row.forms.form_code : '-';
           const formTitle = row.forms ? row.forms.title : formCode;
           const dateStr = row.log_date || TODAY;
@@ -1219,8 +1270,7 @@
     // ==========================================
     // KONFIGURASI 10 SITE RESMI, AKUN & QR CODES
     // ==========================================
-    // Filter periode pilot test (ubah ke null saat rollout ke seluruh 10 site)
-    const PILOT_SITE_CODE = 'RS-FTM';
+    // PILOT_SITE_CODE didefinisikan di bagian konfigurasi (default null = 10 site, atau ?pilot=RS-FTM)
 
     const INDO_MONTHS = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
     const INDO_MONTHS_SHORT = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
@@ -1236,6 +1286,19 @@
     const YESTERDAY = formatLocalDateISO(_yesterday);
     const CURRENT_MONTH = TODAY.slice(0, 7);
     const TODAY_LABEL = `${_now.getDate()} ${INDO_MONTHS_SHORT[_now.getMonth()]} ${_now.getFullYear()}`;
+    function currentMonthDayISO(dayNum) {
+      const maxDay = new Date(_now.getFullYear(), _now.getMonth() + 1, 0).getDate();
+      const d = Math.max(1, Math.min(dayNum, _now.getDate(), maxDay));
+      return `${CURRENT_MONTH}-${String(d).padStart(2, '0')}`;
+    }
+    function demoDateByDay(dayNum) {
+      const date = currentMonthDayISO(dayNum);
+      return { date, day: Number(date.slice(8, 10)) };
+    }
+    function prevMonthDateISO(dayNum) {
+      const d = new Date(_now.getFullYear(), _now.getMonth() - 1, dayNum);
+      return formatLocalDateISO(d);
+    }
 
     const MONTH_LABELS = {};
     for (let i = 0; i < 6; i++) {
@@ -1293,23 +1356,24 @@
       }
     };
 
-    const QR_CODES = [
-      {
-        code: 'RS-FTM - Cooking dan Portioning',
-        siteId: 'RS-FTM',
-        formCode: 'Form/HO/OPT/003',
-        formTitle: 'Cooking dan Portioning',
-        type: 'opt'
-      },
-      {
-        code: 'RS-FTM - Pemeriksaan Kebersihan & Kondisi Lingkungan Kerja',
-        siteId: 'RS-FTM',
-        formCode: 'Form/HO/QHSE/005',
-        formTitle: 'Pemeriksaan Kebersihan & Kondisi Lingkungan Kerja',
-        type: 'qhse',
-        areaGroup: 'ALL AREA'
-      }
-    ];
+    // QR default dibangun otomatis dari 10 site x master form aktif
+    let QR_CODES = [];
+    function buildDefaultQrCodes() {
+      const out = [];
+      SITES.forEach(s => {
+        appState.masterForms.filter(f => f.active).forEach(f => {
+          out.push({
+            code: `${s.id} - ${f.title}`,
+            siteId: s.id,
+            formCode: f.code,
+            formTitle: f.title,
+            type: f.type === 'checklist' ? 'qhse' : 'opt',
+            areaGroup: f.type === 'checklist' ? 'ALL AREA' : 'LOG HARIAN'
+          });
+        });
+      });
+      return out;
+    }
 
     const QHSE_ITEMS = {
       'ALL AREA': [
@@ -1333,7 +1397,7 @@
       ]
     };
 
-    const STORAGE_KEY = 'kbs_digital_checklist_v4';
+    const STORAGE_KEY = FORCE_DEMO ? 'kbs_digital_checklist_demo_v6' : 'kbs_digital_checklist_v4';
 
     const DEFAULT_STATE = {
       masterForms: [
@@ -1346,8 +1410,7 @@
           siteId: 'AJM',
           formCode: 'Form/HO/OPT/003',
           areaCode: 'AJM - Cooking dan Portioning',
-          date: '2026-12-25',
-          day: 25,
+          ...demoDateByDay(25),
           time: '06:40',
           shift: 'Breakfast',
           user: 'Budi Santoso',
@@ -1356,7 +1419,7 @@
             meal: 'Breakfast',
             menuNo: '1',
             dishName: 'Nasi Goreng Kampung',
-            prodCode: 'BF / 25-12-2026',
+            prodCode: buildProdCode('Breakfast', demoDateByDay(25).date),
             cookDone: '06:05',
             temp: 79,
             portStart: '06:15',
@@ -1370,8 +1433,7 @@
           siteId: 'AJM',
           formCode: 'Form/HO/OPT/003',
           areaCode: 'AJM - Cooking dan Portioning',
-          date: '2026-12-05',
-          day: 5,
+          ...demoDateByDay(5),
           time: '11:30',
           shift: 'Lunch',
           user: 'Budi Santoso',
@@ -1380,7 +1442,7 @@
             meal: 'Lunch',
             menuNo: '1',
             dishName: 'Ayam Lengkuas',
-            prodCode: 'LN / 05-12-2026',
+            prodCode: buildProdCode('Lunch', demoDateByDay(5).date),
             cookDone: '10:15',
             temp: 82,
             portStart: '10:30',
@@ -1394,8 +1456,7 @@
           siteId: 'RS-FTM',
           formCode: 'Form/HO/QHSE/005',
           areaCode: 'RS-FTM - Pemeriksaan Kebersihan & Kondisi Lingkungan Kerja',
-          date: '2026-12-24',
-          day: 24,
+          ...demoDateByDay(24),
           time: '14:20',
           shift: 'Harian',
           user: 'Rina Wijaya',
@@ -1415,8 +1476,7 @@
           siteId: 'KPP-MB',
           formCode: 'Form/HO/OPT/003',
           areaCode: 'KPP-MB - Cooking dan Portioning',
-          date: '2026-12-18',
-          day: 18,
+          ...demoDateByDay(18),
           time: '19:10',
           shift: 'Dinner',
           user: 'Dedi Pratama',
@@ -1425,7 +1485,7 @@
             meal: 'Dinner',
             menuNo: '1',
             dishName: 'Telur Asam Manis',
-            prodCode: 'DN / 18-12-2026',
+            prodCode: buildProdCode('Dinner', demoDateByDay(18).date),
             cookDone: '17:45',
             temp: 61,
             portStart: '18:00',
@@ -1439,7 +1499,7 @@
           siteId: 'AJM',
           formCode: 'Form/HO/OPT/003',
           areaCode: 'AJM - Cooking dan Portioning',
-          date: '2026-11-12',
+          date: prevMonthDateISO(12),
           day: 12,
           time: '11:40',
           shift: 'Lunch',
@@ -1449,7 +1509,7 @@
             meal: 'Lunch',
             menuNo: '1',
             dishName: 'Soto Ayam Lamongan',
-            prodCode: 'LN / 12-11-2026',
+            prodCode: buildProdCode('Lunch', prevMonthDateISO(12)),
             cookDone: '10:20',
             temp: 84,
             portStart: '10:40',
@@ -1462,6 +1522,11 @@
     };
 
     let appState = loadState();
+    if (FORCE_DEMO && (!appState.submissions || appState.submissions.length === 0)) {
+      appState = JSON.parse(JSON.stringify(DEFAULT_STATE));
+      saveState();
+    }
+    QR_CODES = buildDefaultQrCodes();
     let currentAccount = ACCOUNTS.budi;
     let activeQr = null;
     let activeShiftPreset = null;
@@ -1486,6 +1551,8 @@
       appState = JSON.parse(JSON.stringify(DEFAULT_STATE));
       saveState();
       populateFormDropdowns();
+      QR_CODES = buildDefaultQrCodes();
+      renderQrOptions();
       renderUserHeader();
       renderReminders();
       renderUserDashboard();
@@ -1515,6 +1582,8 @@
       const aSel = document.getElementById('admin-report-form');
       if (uSel) uSel.innerHTML = html;
       if (aSel) aSel.innerHTML = html;
+      QR_CODES = buildDefaultQrCodes();
+      renderQrOptions();
     }
 
     // ==========================================
@@ -1540,8 +1609,12 @@
       renderReminders();
       renderUserDashboard();
       initSignaturePad();
+      updateDbBadge(FORCE_DEMO ? 'demo' : 'checking');
       initSupabaseClient();
       lucide.createIcons();
+      if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      }
     });
 
     // ==========================================
@@ -1632,65 +1705,36 @@
     // REMINDER ENGINE (DYNAMIC PER SHIFT & PER DAY)
     // ==========================================
     function getMissingReminders(siteFilter = null) {
-      const sitesToCheck = siteFilter || currentAccount.sites;
+      const sitesToCheck = siteFilter || (currentAccount.isAdmin ? SITES.map(s => s.id) : currentAccount.sites.map(normalizeSiteCode));
       const tasks = [];
+      const activeForms = appState.masterForms.filter(f => f.active);
 
       sitesToCheck.forEach(siteId => {
-        if (siteId === 'AJM') {
-          ['Breakfast', 'Lunch', 'Dinner'].forEach(sh => {
-            const done = appState.submissions.some(s => s.siteId === 'AJM' && s.formCode === 'Form/HO/OPT/003' && s.date === TODAY && s.shift === sh);
-            if (!done) {
+        activeForms.forEach(form => {
+          const shifts = form.type === 'checklist' ? ['Harian'] : ['Breakfast', 'Lunch', 'Dinner'];
+          const qrCode = `${siteId} - ${form.title}`;
+          const hasSubmission = (dateStr, shift) => appState.submissions.some(s =>
+            normalizeSiteCode(s.siteId) === siteId && s.formCode === form.code && s.date === dateStr && s.shift === shift
+          );
+
+          shifts.forEach((sh, idx) => {
+            if (!hasSubmission(TODAY, sh)) {
               tasks.push({
-                siteId: 'AJM',
-                qrCode: 'AJM - Cooking dan Portioning',
-                formCode: 'Form/HO/OPT/003',
-                title: `Cooking dan Portioning — ${sh}`,
-                date: TODAY,
-                shift: sh,
-                overdue: false
+                siteId, qrCode, formCode: form.code,
+                title: `${form.title} — ${sh}`,
+                date: TODAY, shift: sh, overdue: false
+              });
+            }
+            // Susulan hanya dicek pada shift terakhir / checklist harian kemarin
+            if (idx === shifts.length - 1 && !hasSubmission(YESTERDAY, sh)) {
+              tasks.push({
+                siteId, qrCode, formCode: form.code,
+                title: `${form.title} — ${sh}`,
+                date: YESTERDAY, shift: sh, overdue: true
               });
             }
           });
-          const yDone = appState.submissions.some(s => s.siteId === 'AJM' && s.formCode === 'Form/HO/OPT/003' && s.date === YESTERDAY && s.shift === 'Dinner');
-          if (!yDone) {
-            tasks.push({
-              siteId: 'AJM',
-              qrCode: 'AJM - Cooking dan Portioning',
-              formCode: 'Form/HO/OPT/003',
-              title: `Cooking dan Portioning — Dinner`,
-              date: YESTERDAY,
-              shift: 'Dinner',
-              overdue: true
-            });
-          }
-          const qToday = appState.submissions.some(s => s.siteId === 'AJM' && s.formCode === 'Form/HO/QHSE/005' && s.date === TODAY);
-          if (!qToday) {
-            tasks.push({
-              siteId: 'AJM',
-              qrCode: 'AJM - Pemeriksaan Kebersihan & Kondisi Lingkungan Kerja',
-              formCode: 'Form/HO/QHSE/005',
-              title: `Pemeriksaan Kebersihan Dishwashing (1x/hari)`,
-              date: TODAY,
-              shift: 'Harian',
-              overdue: false
-            });
-          }
-        }
-
-        if (siteId === 'RS-FTM') {
-          const done = appState.submissions.some(s => s.siteId === 'RS-FTM' && s.formCode === 'Form/HO/QHSE/005' && s.date === TODAY);
-          if (!done) {
-            tasks.push({
-              siteId: 'RS-FTM',
-              qrCode: 'RS-FTM - Pemeriksaan Kebersihan & Kondisi Lingkungan Kerja',
-              formCode: 'Form/HO/QHSE/005',
-              title: `Pemeriksaan Kebersihan All Area (1x/hari)`,
-              date: TODAY,
-              shift: 'Harian',
-              overdue: false
-            });
-          }
-        }
+        });
       });
 
       return tasks;
@@ -1750,7 +1794,7 @@
       const el = document.getElementById('qr-options-list');
       const visibleQrs = PILOT_SITE_CODE ? QR_CODES.filter(q => q.siteId === PILOT_SITE_CODE) : QR_CODES;
       if (visibleQrs.length === 0) {
-        el.innerHTML = `<div class="p-4 text-center text-xs text-slate-400 border border-dashed border-slate-200 rounded-xl">Belum ada QR Code aktif untuk site <strong>${PILOT_SITE_CODE}</strong>.</div>`;
+        el.innerHTML = `<div class="p-4 text-center text-xs text-slate-400 border border-dashed border-slate-200 rounded-xl">Belum ada QR Code aktif${PILOT_SITE_CODE ? ` untuk site <strong>${PILOT_SITE_CODE}</strong>` : ''}. Klik <strong>Reset Demo</strong> atau periksa tabel <code>site_qr_codes</code>.</div>`;
         return;
       }
       el.innerHTML = visibleQrs.map(q => `
@@ -1815,7 +1859,8 @@
 
     function handleScannedQrText(text) {
       const clean = String(text || '').trim();
-      const matched = QR_CODES.find(q => q.code.toLowerCase() === clean.toLowerCase() && (!PILOT_SITE_CODE || q.siteId === PILOT_SITE_CODE));
+      const normalizedScan = normalizeQrToken(clean);
+      const matched = QR_CODES.find(q => q.code.toLowerCase() === normalizedScan.toLowerCase() && (!PILOT_SITE_CODE || q.siteId === PILOT_SITE_CODE));
       if (matched) {
         closeQrModal();
         openFormByQr(matched, TODAY, null);
@@ -1824,7 +1869,7 @@
       // Coba parse format standar "{Site Code} - {Judul Form}"
       const parts = clean.split(' - ');
       if (parts.length >= 2) {
-        const siteCode = parts[0].trim();
+        const siteCode = normalizeSiteCode(parts[0].trim());
         const formTitle = parts.slice(1).join(' - ').trim();
         const site = SITES.find(s => s.id.toLowerCase() === siteCode.toLowerCase());
         const form = appState.masterForms.find(f => f.title.toLowerCase() === formTitle.toLowerCase());
@@ -2143,10 +2188,12 @@
           const d = qhseDraft[it.id];
           if (!d || !d.status) { showToast(`Item "${it.name}" belum dipilih P/X.`, 'error'); return; }
           if (d.status === 'X' && !d.remark.trim()) { showToast(`Wajib isi keterangan untuk temuan X pada "${it.name}".`, 'error'); return; }
-          payloadItems.push({ name: it.name, status: d.status, remark: d.remark.trim() });
+          if (d.status === 'X' && !d.photoFile && !d.photoUrl) { showToast(`Wajib upload foto bukti untuk temuan X pada "${it.name}".`, 'error'); return; }
+          payloadItems.push({ name: it.name, status: d.status, remark: d.remark.trim(), photoName: d.photoName || '' });
           detailRows.push({
             row_group: 1,
             value_text: d.status,
+            photo_url: d.photoUrl || null,
             photo_file: d.photoFile || null,
             photo_name: d.photoName || null,
             extra_data: { item_name: it.name, photo_name: d.photoName || null },
@@ -2279,8 +2326,8 @@
     // USER DASHBOARD & PREVIEW LAPORAN
     // ==========================================
     function renderUserDashboard() {
-      const allowed = currentAccount.sites;
-      const list = appState.submissions.filter(s => allowed.includes(s.siteId) && s.date.startsWith(CURRENT_MONTH));
+      const allowed = currentAccount.isAdmin ? SITES.map(s => s.id) : currentAccount.sites.map(normalizeSiteCode);
+      const list = appState.submissions.filter(s => allowed.includes(normalizeSiteCode(s.siteId)) && s.date.startsWith(CURRENT_MONTH));
       const missing = getMissingReminders(allowed).length;
       const pending = list.filter(s => s.status === 'Pending Review').length;
       let issues = 0;
@@ -2297,7 +2344,7 @@
       document.getElementById('u-kpi-issues').textContent = issues;
 
       document.getElementById('u-site-progress').innerHTML = allowed.map(sid => {
-        const sList = appState.submissions.filter(s => s.siteId === sid && s.date.startsWith(CURRENT_MONTH)).length;
+        const sList = appState.submissions.filter(s => normalizeSiteCode(s.siteId) === sid && s.date.startsWith(CURRENT_MONTH)).length;
         const sMiss = getMissingReminders([sid]).length;
         const pct = Math.round((sList / Math.max(1, sList + sMiss)) * 100);
         return `
@@ -2320,7 +2367,8 @@
       const month = document.getElementById('u-report-month').value || CURRENT_MONTH;
       document.getElementById('u-report-header-title').textContent = formCode;
       document.getElementById('u-report-header-period').textContent = MONTH_LABELS[month] || month;
-      document.getElementById('u-report-table-container').innerHTML = buildReportHtml(formCode, month, currentAccount.sites);
+      const allowed = currentAccount.isAdmin ? SITES.map(s => s.id) : currentAccount.sites.map(normalizeSiteCode);
+      document.getElementById('u-report-table-container').innerHTML = buildReportHtml(formCode, month, allowed);
     }
 
     // ==========================================
@@ -2344,7 +2392,7 @@
     function getAdminFilteredCurrentMonth() {
       const siteVal = document.getElementById('admin-site-filter').value;
       return appState.submissions
-        .filter(s => s.date.startsWith(CURRENT_MONTH) && (siteVal === 'ALL' || s.siteId === siteVal))
+        .filter(s => s.date.startsWith(CURRENT_MONTH) && (siteVal === 'ALL' || normalizeSiteCode(s.siteId) === siteVal))
         .sort((a, b) => b.date.localeCompare(a.date));
     }
 
@@ -2422,7 +2470,7 @@
     }
 
     async function approveSubmission(subId) {
-      const target = appState.submissions.find(s => s.id === subId);
+      const target = appState.submissions.find(s => s.id === subId || s.dbId === subId);
       if (!target) return;
 
       let remoteFailed = false;
@@ -2461,7 +2509,9 @@
         if (s.items) issues += s.items.filter(i => i.status === 'X').length;
         if (s.cooking && s.cooking.temp < 65) issues++;
       });
-      const avgComp = Math.min(100, 86 + Math.min(12, list.length));
+      const totalDone = SITES.reduce((sum, st) => sum + appState.submissions.filter(s => normalizeSiteCode(s.siteId) === st.id && s.date.startsWith(CURRENT_MONTH)).length, 0);
+      const totalDue = SITES.reduce((sum, st) => sum + appState.submissions.filter(s => normalizeSiteCode(s.siteId) === st.id && s.date.startsWith(CURRENT_MONTH)).length + getMissingReminders([st.id]).length, 0);
+      const avgComp = Math.round((totalDone / Math.max(1, totalDue)) * 100);
 
       document.getElementById('kpi-total').textContent = list.length;
       document.getElementById('kpi-compliance').textContent = `${avgComp}%`;
@@ -2469,8 +2519,9 @@
       document.getElementById('kpi-pending').textContent = pending;
 
       document.getElementById('site-bar-chart').innerHTML = SITES.map((st, i) => {
-        const count = appState.submissions.filter(x => x.siteId === st.id && x.date.startsWith(CURRENT_MONTH)).length;
-        const pct = Math.min(100, [94, 92, 88, 95, 90, 84, 91, 86, 89, 93][i % 10] + Math.min(4, count));
+        const count = appState.submissions.filter(x => normalizeSiteCode(x.siteId) === st.id && x.date.startsWith(CURRENT_MONTH)).length;
+        const siteMissing = getMissingReminders([st.id]).length;
+        const pct = Math.round((count / Math.max(1, count + siteMissing)) * 100);
         return `
           <div class="space-y-0.5">
             <div class="flex justify-between text-[11px]"><span class="font-semibold text-slate-700 truncate">${st.name}</span><span class="font-bold text-kbs-navy shrink-0">${pct}%</span></div>
@@ -2522,7 +2573,7 @@
       const formCode = document.getElementById(isUser ? 'u-report-form' : 'admin-report-form').value || 'Form/HO/OPT/003';
       const month = document.getElementById(isUser ? 'u-report-month' : 'admin-report-month').value || CURRENT_MONTH;
       const siteVal = isUser ? null : document.getElementById('admin-site-filter').value;
-      const siteIds = isUser ? currentAccount.sites : (siteVal === 'ALL' ? null : [siteVal]);
+      const siteIds = isUser ? (currentAccount.isAdmin ? SITES.map(s => s.id) : currentAccount.sites.map(normalizeSiteCode)) : (siteVal === 'ALL' ? null : [siteVal]);
 
       const formObj = appState.masterForms.find(f => f.code === formCode);
       const isChecklist = formObj ? formObj.type === 'checklist' : formCode === 'Form/HO/QHSE/005';
@@ -2802,7 +2853,8 @@
 
     function renderParsedLiveMobilePreview() {
       if (!parsedFormDraft) return;
-      document.getElementById('live-preview-header').textContent = `RS Fatmawati • ${parsedFormDraft.code} — ${parsedFormDraft.title}`;
+      const previewSite = PILOT_SITE_CODE || (SITES.find(s => s.id === 'AJM')?.id || SITES[0]?.id || 'RS-FTM');
+      document.getElementById('live-preview-header').textContent = `${getSiteName(previewSite)} • ${parsedFormDraft.code} — ${parsedFormDraft.title}`;
       const el = document.getElementById('live-preview-fields');
       if (parsedFormDraft.type === 'checklist') {
         el.innerHTML = parsedFormDraft.items.map((it, i) => `
@@ -2824,6 +2876,37 @@
               Input ${it.fieldType}...
             </div>
           </div>`).join('');
+      }
+    }
+
+    async function syncFormChildrenToSupabase(formDbId, formObj, items) {
+      try {
+        await supabaseClient.from('form_items').delete().eq('form_id', formDbId);
+        if (items && items.length) {
+          const { error: itErr } = await supabaseClient.from('form_items').insert(items.map((it, idx) => ({
+            form_id: formDbId,
+            area_group: it.group || (formObj.type === 'checklist' ? 'ALL AREA' : 'LOG HARIAN'),
+            item_name: it.name,
+            field_type: it.fieldType || 'text',
+            shift_rule: it.shiftRule || 'All Shift',
+            method: it.method || '-',
+            frequency: it.freq || '1/H',
+            sort_order: idx + 1,
+            is_active: true
+          })));
+          if (itErr) throw itErr;
+        }
+        await supabaseClient.from('site_qr_codes').delete().eq('form_id', formDbId);
+        const { error: qrErr } = await supabaseClient.from('site_qr_codes').insert(SITES.map(s => ({
+          site_id: s.dbId,
+          form_id: formDbId,
+          qr_token: `${s.id} - ${formObj.title}`,
+          area_group: formObj.type === 'checklist' ? 'ALL AREA' : 'LOG HARIAN',
+          is_active: true
+        })));
+        if (qrErr) throw qrErr;
+      } catch (e) {
+        console.warn('[Form Children Sync Warning]', e.message || e);
       }
     }
 
@@ -2858,23 +2941,25 @@
             .single();
 
           if (error) throw error;
-          if (savedForm?.id) newFormObj.dbId = savedForm.id;
+          if (savedForm?.id) {
+            newFormObj.dbId = savedForm.id;
+            await syncFormChildrenToSupabase(savedForm.id, newFormObj, parsedFormDraft.items);
+          }
         } catch (e) {
           console.error('[Save Form Error]', e);
         }
       }
 
-      if (!QR_CODES.some(q => q.formCode === parsedFormDraft.code)) {
-        QR_CODES.push({
-          code: `RS-FTM - ${parsedFormDraft.title}`,
-          siteId: 'RS-FTM',
-          formCode: parsedFormDraft.code,
-          formTitle: parsedFormDraft.title,
-          type: parsedFormDraft.type === 'checklist' ? 'qhse' : 'opt',
-          areaGroup: 'ALL AREA'
-        });
-        renderQrOptions();
-      }
+      QR_CODES = QR_CODES.filter(q => q.formCode !== parsedFormDraft.code);
+      SITES.forEach(s => QR_CODES.push({
+        code: `${s.id} - ${parsedFormDraft.title}`,
+        siteId: s.id,
+        formCode: parsedFormDraft.code,
+        formTitle: parsedFormDraft.title,
+        type: parsedFormDraft.type === 'checklist' ? 'qhse' : 'opt',
+        areaGroup: parsedFormDraft.type === 'checklist' ? 'ALL AREA' : 'LOG HARIAN'
+      }));
+      renderQrOptions();
 
       saveState();
       populateFormDropdowns();
@@ -2909,7 +2994,10 @@
             .single();
 
           if (error) throw error;
-          if (savedForm?.id) newForm.dbId = savedForm.id;
+          if (savedForm?.id) {
+            newForm.dbId = savedForm.id;
+            await syncFormChildrenToSupabase(savedForm.id, newForm, []);
+          }
         } catch (err) {
           console.error('[Add Manual Form Error]', err);
         }
